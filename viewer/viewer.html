@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EchoNote · 双栏精听与背诵工作台</title>
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <!-- Top Compact Toolbar -->
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="brand">
+        <img src="../icons/icon32.png" alt="EchoNote" class="brand-img">
+        <span class="brand-title">EchoNote</span>
+      </div>
+      <button id="btnOpenLibrary" class="tb-btn ghost" title="切换或管理学习库">
+        <span class="ico">▤</span>
+        <span>学习库</span>
+        <span id="libraryCount" class="count-pill">1</span>
+      </button>
+      <div class="divider-v"></div>
+      <input id="lessonTitleInput" class="title-input" type="text" value="" placeholder="点击修改演讲标题…" title="点击重命名当前课程">
+      <span id="masteryBadge" class="mastery-pill" title="已标记背熟的段落进度">已背 0/0</span>
+    </div>
+
+    <div class="tb-right">
+      <button id="btnOrganize" class="tb-btn accent" title="使用 DeepSeek API 整理双语段落、音标与核心词汇">
+        <span class="ico">✦</span>
+        <span id="btnOrganizeText">DeepSeek 整理</span>
+      </button>
+      <button id="btnImport" class="tb-btn" title="导入视频文件、SRT/VTT 字幕或粘贴英文文稿">导入</button>
+
+      <div class="menu-wrap">
+        <button id="btnExportMenu" class="tb-btn" title="导出学习笔记、词表或视频">导出 ▾</button>
+        <div id="exportDropdown" class="dropdown hidden">
+          <button data-export="video">下载录制视频 (.webm/.mp4)</button>
+          <button data-export="print">打印 / 保存 PDF 精读稿</button>
+          <button data-export="html">导出独立 HTML 精读页</button>
+          <button data-export="md">导出 Markdown 笔记 (.md)</button>
+          <button data-export="anki">导出 Anki 词表 (.tsv)</button>
+          <button data-export="srt">导出双语字幕 (.srt)</button>
+          <button data-export="json">导出课程备份 (.json)</button>
+        </div>
+      </div>
+
+      <button id="btnSettings" class="tb-btn icon-only" title="DeepSeek API 与偏好设置">⚙</button>
+    </div>
+  </header>
+
+  <!-- Inline DeepSeek Progress Banner -->
+  <div id="progressBarWrap" class="progress-banner hidden">
+    <div class="progress-info">
+      <span id="progressText">DeepSeek 正在整理文稿…</span>
+      <button id="btnCancelOrganize" class="link-mini">取消</button>
+    </div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Main Split-Screen Workspace -->
+  <main id="workspace" class="workspace">
+    <!-- Left Panel: Speaker Video Stage & Controls -->
+    <section id="leftPane" class="left-pane">
+      <div class="stage-wrap">
+        <video id="videoPlayer" class="video-el hidden" playsinline></video>
+
+        <!-- Stage placeholder shown when no recorded video is attached yet (e.g. Sample or Transcript-only) -->
+        <div id="stagePlaceholder" class="stage-placeholder">
+          <div class="stage-spotlight"></div>
+          <div class="stage-badge" id="stageBadge">EchoNote Chrome 插件 · 排版示例</div>
+          <h2 id="stageTitle" class="stage-title">TED 精听背诵示例</h2>
+          <p class="stage-desc">
+            安装插件后，打开 YouTube / TED 视频并点右上角 EchoNote 图标「开始录屏 + 抓取字幕」，<br>
+            停止录制后此处将自动播放你录下的演讲者视频画面。
+          </p>
+          <div class="stage-actions">
+            <button id="btnPlaceholderPlay" class="stage-btn primary">开始时间轴试练</button>
+            <button id="btnAttachVideoStage" class="stage-btn">手动导入视频（可选）</button>
+          </div>
+        </div>
+
+        <!-- Bilingual Subtitle Overlay (Screenshot-faithful) -->
+        <div id="subtitleOverlay" class="sub-overlay">
+          <div id="subEn" class="sub-en"></div>
+          <div id="subZh" class="sub-zh"></div>
+        </div>
+      </div>
+
+      <!-- Playback & Recitation Control Deck -->
+      <div class="control-deck">
+        <div id="scrubberWrap" class="scrubber-wrap" title="点击或拖动跳转">
+          <div class="scrubber-track">
+            <div id="abRange" class="scrubber-ab hidden"></div>
+            <div id="scrubberFill" class="scrubber-fill"></div>
+            <div id="scrubberTicks" class="scrubber-ticks"></div>
+            <div id="scrubberThumb" class="scrubber-thumb"></div>
+          </div>
+        </div>
+
+        <div class="ctrl-row-main">
+          <div class="ctrl-group">
+            <button id="btnPrevSent" class="ctrl-btn" title="上一句 (←)">⏮</button>
+            <button id="btnPlayPause" class="ctrl-btn play" title="播放/暂停 (Space)">▶</button>
+            <button id="btnNextSent" class="ctrl-btn" title="下一句 (→)">⏭</button>
+            <span class="time-readout">
+              <span id="timeCurrent">00:00</span> / <span id="timeTotal">00:00</span>
+            </span>
+          </div>
+
+          <div class="ctrl-group">
+            <button id="btnLoopSent" class="ctrl-pill" title="循环播放当前句 (R)">单句复读</button>
+            <button id="btnAutoPause" class="ctrl-pill" title="每句播完自动停顿供跟读">句末停顿</button>
+            <button id="btnABLoop" class="ctrl-pill" title="A-B 区间复读：依次点击设 A、设 B、清除">A-B</button>
+            <select id="speedSelect" class="ctrl-select" title="播放倍速">
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2.0×</option>
+            </select>
+            <button id="btnSubMode" class="ctrl-pill active" title="切换画面字幕 (S)">双语字幕</button>
+          </div>
+        </div>
+
+        <div class="ctrl-meta-row">
+          <div class="kbd-hints">
+            <span><kbd>Space</kbd> 播放</span>
+            <span><kbd>←</kbd>/<kbd>→</kbd> 切句</span>
+            <span><kbd>R</kbd> 复读</span>
+            <span><kbd>B</kbd> 藏中文</span>
+            <span><kbd>E</kbd> 藏英文</span>
+            <span><kbd>C</kbd> 挖空词</span>
+          </div>
+          <a id="sourceLink" class="source-link hidden" target="_blank" rel="noopener noreferrer">原视频 ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Draggable Split Handle -->
+    <div id="splitHandle" class="split-handle" title="左右拖动调整视频与文稿比例"></div>
+
+    <!-- Right Panel: Warm Parchment Editorial Script + Margin Glossary -->
+    <section id="rightPane" class="right-pane">
+      <div class="script-toolbar">
+        <div class="recite-tabs" role="tablist" aria-label="背诵模式">
+          <button class="recite-tab active" data-mode="bilingual">双语对照</button>
+          <button class="recite-tab" data-mode="hide-zh">遮盖中文</button>
+          <button class="recite-tab" data-mode="hide-en">遮盖英文</button>
+          <button class="recite-tab" data-mode="cloze">挖空高亮词</button>
+        </div>
+        <div class="script-tools">
+          <span id="vocabSummaryPill" class="vocab-summary-pill hidden"></span>
+          <button id="btnToggleVocabCol" class="mini-tool active" title="显示或隐藏右侧词表边栏">词表栏</button>
+          <button id="btnFontDec" class="mini-tool" title="缩小字号">A-</button>
+          <button id="btnFontInc" class="mini-tool" title="放大字号">A+</button>
+          <button id="btnAutoScroll" class="mini-tool active" title="播放时自动滚动到当前句">跟随</button>
+        </div>
+      </div>
+
+      <!-- Status notice for unorganized / empty lessons -->
+      <div id="scriptNotice" class="script-notice hidden"></div>
+
+      <!-- Paper Editorial Reading Area -->
+      <div id="scriptScroll" class="script-scroll">
+        <article id="scriptSheet" class="script-sheet">
+          <div id="printHeader" class="print-only-header">
+            <h1 id="printTitle"></h1>
+            <div id="printMeta" class="print-meta"></div>
+          </div>
+          <div id="paragraphsContainer" class="paragraphs-container"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Selection Toolbar for adding custom word/phrase to Glossary -->
+  <div id="selectionPopover" class="selection-popover hidden">
+    <button id="btnPopLookup">✦ DeepSeek 释义并加入词表</button>
+    <button id="btnPopManual" class="secondary">手动添加</button>
+  </div>
+
+  <!-- Library Drawer Modal -->
+  <div id="libraryModal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3>我的演讲学习库</h3>
+        <div class="modal-head-actions">
+          <button id="btnNewBlankLesson" class="tb-btn accent">+ 新建文稿课程</button>
+          <button class="close-btn" data-close="libraryModal">×</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <input id="librarySearch" class="field-input" type="search" placeholder="搜索课程标题或频道…">
+        <div id="libraryList" class="library-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal (DeepSeek API) -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>设置 · DeepSeek API</h3>
+        <button class="close-btn" data-close="settingsModal">×</button>
+      </div>
+      <div class="modal-body form-stack">
+        <label class="field">
+          <span>DeepSeek API Key</span>
+          <div class="secret-row">
+            <input id="setApiKey" class="field-input" type="password" placeholder="sk-..." autocomplete="off">
+            <button id="btnToggleKey" class="tb-btn" type="button">显示</button>
+          </div>
+          <small>仅保存在你的本地 Chrome 浏览器中，不会上传到任何第三方服务器。</small>
+        </label>
+
+        <div class="field-grid">
+          <label class="field">
+            <span>API Base URL（兼容 OpenAI 格式）</span>
+            <input id="setBaseUrl" class="field-input" type="text" placeholder="https://api.deepseek.com">
+          </label>
+          <label class="field">
+            <span>模型名称</span>
+            <input id="setModel" class="field-input" list="modelOptions" placeholder="deepseek-chat">
+            <datalist id="modelOptions">
+              <option value="deepseek-chat"></option>
+              <option value="deepseek-reasoner"></option>
+            </datalist>
+          </label>
+        </div>
+
+        <div class="field-grid">
+          <label class="field">
+            <span>词汇筛选难度</span>
+            <select id="setTargetLevel" class="field-input">
+              <option value="四级基础核心 (CET-4)">四级基础核心 (CET-4)</option>
+              <option value="六级 / 雅思核心 (CET-6 / IELTS)">六级 / 雅思核心 (CET-6 / IELTS)</option>
+              <option value="考研 / 托福进阶 (GRE/TOEFL)">考研 / 托福进阶 (TOEFL/考研)</option>
+              <option value="地道口语与演讲修辞">地道口语与演讲修辞</option>
+              <option value="职场与科技商业英语">职场与科技商业英语</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>每段精选词汇/短语数</span>
+            <input id="setMaxVocab" class="field-input" type="number" min="2" max="10" value="5">
+          </label>
+        </div>
+
+        <label class="check-row">
+          <input id="setAutoOpen" type="checkbox" checked>
+          <span>停止录屏后自动打开双栏学习台</span>
+        </label>
+        <label class="check-row">
+          <input id="setAutoOrganize" type="checkbox">
+          <span>停止录屏后自动调用 DeepSeek 整理文稿与翻译</span>
+        </label>
+
+        <div id="testApiResult" class="api-test-result hidden"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnTestApi" class="tb-btn">测试连接</button>
+        <div class="spacer"></div>
+        <button class="tb-btn" data-close="settingsModal">取消</button>
+        <button id="btnSaveSettings" class="tb-btn accent">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Modal -->
+  <div id="importModal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3>导入视频 / 字幕 / 文稿</h3>
+        <button class="close-btn" data-close="importModal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-tabs">
+          <button class="modal-tab active" data-itab="transcript">粘贴或导入字幕/文稿</button>
+          <button class="modal-tab" data-itab="video">绑定本地视频</button>
+          <button class="modal-tab" data-itab="backup">恢复 JSON 备份</button>
+        </div>
+
+        <div id="itab-transcript" class="itab-pane">
+          <div class="field-grid" style="margin-bottom:10px">
+            <label class="field">
+              <span>课程标题（新建时使用）</span>
+              <input id="impTitle" class="field-input" placeholder="例如：TED - How to speak so that people want to listen">
+            </label>
+            <label class="field">
+              <span>导入文件 (.srt / .vtt / .json / .txt)</span>
+              <input id="impSubFile" class="field-input file-input" type="file" accept=".srt,.vtt,.txt,.json">
+            </label>
+          </div>
+          <label class="field">
+            <span>支持 SRT / VTT / YouTube JSON3 / 带 [01:23] 时间戳或纯英文文稿</span>
+            <textarea id="impText" class="field-textarea" rows="8" placeholder="在此粘贴英文字幕或演讲稿…"></textarea>
+          </label>
+          <div class="modal-inline-actions">
+            <button id="btnImpReplace" class="tb-btn">覆盖当前课程文稿</button>
+            <button id="btnImpCreateNew" class="tb-btn accent">导入为新课程</button>
+          </div>
+        </div>
+
+        <div id="itab-video" class="itab-pane hidden">
+          <p class="muted-note">选择本机已下载的 .mp4 / .webm / .mov 演讲视频，它将保存到当前课程的本地浏览器存储中（不上传网络）。</p>
+          <label class="dropzone" id="videoDropzone">
+            <input id="impVideoFile" type="file" accept="video/*">
+            <span>点击选择视频文件，或将视频拖到这里</span>
+          </label>
+          <div id="videoImportStatus" class="muted-note"></div>
+        </div>
+
+        <div id="itab-backup" class="itab-pane hidden">
+          <p class="muted-note">选择之前通过「导出课程备份 (.json)」保存的文件，恢复文稿、中文翻译、生词表和背诵进度。</p>
+          <input id="impJsonFile" class="field-input file-input" type="file" accept=".json">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Vocab Add Modal -->
+  <div id="vocabModal" class="modal-backdrop hidden">
+    <div class="modal-card small">
+      <div class="modal-head">
+        <h3>添加词汇 / 短语卡片</h3>
+        <button class="close-btn" data-close="vocabModal">×</button>
+      </div>
+      <div class="modal-body form-stack">
+        <div class="field-grid">
+          <label class="field">
+            <span>单词或短语</span>
+            <input id="vmTerm" class="field-input" placeholder="e.g. walk around">
+          </label>
+          <label class="field">
+            <span>类型（决定高亮色）</span>
+            <select id="vmKind" class="field-input">
+              <option value="word">重点单词（绿色）</option>
+              <option value="phrase">短语/搭配（蓝色）</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-grid">
+          <label class="field">
+            <span>音标</span>
+            <input id="vmPhonetic" class="field-input" placeholder="/wɔːk əˈraʊnd/">
+          </label>
+          <label class="field">
+            <span>词性</span>
+            <input id="vmPos" class="field-input" placeholder="phr. / adj. / n.">
+          </label>
+        </div>
+        <label class="field">
+          <span>中文释义</span>
+          <input id="vmMeaning" class="field-input" placeholder="四处走动；绕走">
+        </label>
+      </div>
+      <div class="modal-foot">
+        <div class="spacer"></div>
+        <button class="tb-btn" data-close="vocabModal">取消</button>
+        <button id="btnSaveVocab" class="tb-btn accent">加入词表</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

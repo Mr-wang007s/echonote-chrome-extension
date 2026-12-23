@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>EchoNote · 演讲录屏精听</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="hdr">
+    <div class="brand">
+      <img src="../icons/icon32.png" alt="EchoNote" class="brand-icon">
+      <div>
+        <div class="brand-name">EchoNote</div>
+        <div class="brand-sub">演讲录屏 · 双语精读背诵</div>
+      </div>
+    </div>
+    <button id="btnApiStatus" class="api-pill" title="点击打开 DeepSeek API 设置">
+      <span class="dot"></span>
+      <span id="apiStatusText">DeepSeek</span>
+    </button>
+  </header>
+
+  <main class="body">
+    <div id="bannerError" class="banner error hidden"></div>
+    <div id="bannerInfo" class="banner info hidden"></div>
+
+    <!-- Idle State -->
+    <section id="idleView">
+      <div class="page-card">
+        <div class="page-meta">
+          <span id="siteBadge" class="site-badge">网页</span>
+          <span id="captionBadge" class="cap-badge pending">检测字幕中…</span>
+        </div>
+        <div id="pageTitle" class="page-title">正在读取当前标签页…</div>
+        <div class="page-actions">
+          <button id="btnRefreshCap" class="link-btn">重新检测字幕</button>
+          <span id="liveTip" class="live-tip"></span>
+        </div>
+      </div>
+
+      <div class="opt-row">
+        <div class="seg-group" role="group" aria-label="画质">
+          <button class="seg active" data-quality="720p">720p 省流</button>
+          <button class="seg" data-quality="1080p">1080p 高清</button>
+        </div>
+        <label class="check-label">
+          <input id="chkAudioLoop" type="checkbox" checked>
+          <span>外放监听</span>
+        </label>
+      </div>
+
+      <label class="check-row-card">
+        <input id="chkAutoOrganize" type="checkbox">
+        <span>录完自动 DeepSeek 翻译与提炼词表</span>
+      </label>
+
+      <button id="btnStartRec" class="btn-primary">
+        <span class="rec-dot"></span>
+        <span>开始录屏 + 抓取字幕</span>
+      </button>
+
+      <div class="btn-row">
+        <button id="btnGrabOnly" class="btn-secondary">仅抓文稿</button>
+        <button id="btnOpenViewer" class="btn-secondary">打开双栏学习台</button>
+      </div>
+    </section>
+
+    <!-- Active Recording State -->
+    <section id="recView" class="hidden">
+      <div class="rec-card">
+        <div class="rec-top">
+          <span id="recPulse" class="rec-pulse"></span>
+          <span id="recStateLabel" class="rec-state">正在录制标签页</span>
+          <span id="recSize" class="rec-size"></span>
+        </div>
+        <div id="recTimer" class="rec-timer">00:00</div>
+        <div id="recTitle" class="rec-title">—</div>
+      </div>
+
+      <button id="btnStopRec" class="btn-stop">
+        <span class="stop-sq"></span>
+        <span>停止并打开学习台</span>
+      </button>
+
+      <div class="btn-row">
+        <button id="btnPauseRec" class="btn-secondary">暂停录制</button>
+        <button id="btnCancelRec" class="btn-danger-ghost">取消并丢弃</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="ftr">
+    录制时建议保持 1× 播放与 CC 字幕开启；停止后可一键调用 DeepSeek 整理双语与词表。
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
