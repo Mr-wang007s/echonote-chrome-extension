@@ -24,6 +24,22 @@
     <div id="bannerError" class="banner error hidden"></div>
     <div id="bannerInfo" class="banner info hidden"></div>
 
+    <!-- Contextual Notebook / Gemini Binding Card (shown only on NotebookLM or Gemini tabs) -->
+    <section id="bridgeView" class="hidden">
+      <div class="bridge-card">
+        <div class="page-meta">
+          <span id="bridgeSiteBadge" class="site-badge nb">Google Notebook</span>
+          <span id="bridgeStatusBadge" class="cap-badge ok">联动已就绪</span>
+        </div>
+        <div id="bridgePageTitle" class="page-title">Google Notebook</div>
+        <p id="bridgeDesc" class="bridge-desc">
+          可将当前笔记本设为 EchoNote 默认同步目标，学完演讲后一键直达导入。
+        </p>
+        <button id="btnPinBridgeUrl" class="btn-bridge" type="button">📌 设为默认同步笔记本</button>
+      </div>
+      <button id="btnBridgeOpenViewer" class="btn-secondary full-w" type="button">打开 EchoNote 双栏学习台</button>
+    </section>
+
     <!-- Idle State -->
     <section id="idleView">
       <div class="page-card">
@@ -90,7 +106,7 @@
   </main>
 
   <footer class="ftr">
-    录制时建议保持 1× 播放与 CC 字幕开启；停止后可一键调用 DeepSeek 整理双语与词表。
+    录制时建议保持 1× 播放与 CC 字幕开启；学完后可在学习台一键同步到 Notebook / Gemini Pro。
   </footer>
 
   <script type="module" src="popup.js"></script>

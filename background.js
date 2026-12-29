@@ -3,7 +3,12 @@
 // IndexedDB lesson persistence, and launching the split-screen learning studio.
 
 import { saveLesson, clearVideoChunks } from './lib/db.js';
-import { getSettings } from './lib/settings.js';
+import { getSettings, saveSettings } from './lib/settings.js';
+import {
+  sanitizeTargetUrl,
+  isSpecificNotebookUrl,
+  isGeminiGemUrl,
+} from './lib/notebook.js';
 import {
   parseYouTubeJson3,
   parseVttOrSrt,
@@ -13,6 +18,7 @@ import {
 } from './lib/transcript.js';
 
 const SESSION_KEY = 'echonote_active_recording';
+const BRIDGE_HANDOFF_KEY = 'echonote_bridge_handoff';
 const OFFSCREEN_URL = 'offscreen.html';
 
 let badgeTimer = null;
@@ -290,6 +296,100 @@ async function openViewerTab(lessonId, autoOrganize = false) {
   const query = params.toString();
   const url = chrome.runtime.getURL(`viewer/viewer.html${query ? `?${query}` : ''}`);
   await chrome.tabs.create({ url });
+}
+
+async function activateBridgeOnTab(tabId, handoff) {
+  try {
+    const res = await chrome.tabs.sendMessage(tabId, {
+      type: 'ECHONOTE_BRIDGE_SHOW',
+      handoff,
+    });
+    if (res?.ok) return true;
+  } catch {
+    // Content script not injected yet on a pre-existing tab
+  }
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content/notebook-bridge.js'],
+    });
+    await chrome.tabs.sendMessage(tabId, {
+      type: 'ECHONOTE_BRIDGE_SHOW',
+      handoff,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function handleSendToBridge(msg) {
+  const target = msg.target === 'gemini' ? 'gemini' : 'notebook';
+  const settings = await getSettings();
+  const rawTargetUrl = msg.targetUrl || (target === 'gemini' ? settings.geminiUrl : settings.notebookUrl);
+  const targetUrl = sanitizeTargetUrl(rawTargetUrl, target);
+
+  const handoff = {
+    id: `handoff_${Date.now()}`,
+    target,
+    createdAt: Date.now(),
+    targetUrl,
+    defaultSavedUrl: target === 'gemini' ? settings.geminiUrl : settings.notebookUrl,
+    sourceTitle: String(msg.sourceTitle || 'EchoNote 英语精读').slice(0, 180),
+    modeLabel: String(msg.modeLabel || ''),
+    statsText: String(msg.statsText || ''),
+    content: String(msg.content || ''),
+    audioPrompt: String(msg.audioPrompt || ''),
+    quizPrompt: String(msg.quizPrompt || ''),
+    autoFill: msg.autoFill !== undefined ? Boolean(msg.autoFill) : settings.notebookAutoFill !== false,
+  };
+
+  if (!handoff.content.trim()) {
+    return { ok: false, error: '没有可发送的内容' };
+  }
+
+  await chrome.storage.local.set({ [BRIDGE_HANDOFF_KEY]: handoff });
+
+  // Try to reuse an already-open tab smartly
+  let matchedTab = null;
+  try {
+    const queryPatterns = target === 'gemini'
+      ? ['https://gemini.google.com/*']
+      : ['https://notebooklm.google.com/*', 'https://notebook.google/*'];
+    const tabs = await chrome.tabs.query({ url: queryPatterns });
+
+    const norm = (u) => String(u || '').split('#')[0].replace(/\/+$/, '');
+    const desiredNorm = norm(targetUrl);
+
+    if (target === 'notebook') {
+      if (isSpecificNotebookUrl(targetUrl)) {
+        matchedTab = tabs.find((t) => norm(t.url).startsWith(desiredNorm));
+      } else {
+        // Prefer an already-open specific notebook tab, else any NotebookLM tab
+        matchedTab = tabs.find((t) => isSpecificNotebookUrl(t.url)) || tabs[0] || null;
+      }
+    } else {
+      if (isGeminiGemUrl(targetUrl)) {
+        matchedTab = tabs.find((t) => norm(t.url).startsWith(desiredNorm));
+      } else {
+        matchedTab = tabs.find((t) => !isGeminiGemUrl(t.url)) || tabs[0] || null;
+      }
+    }
+  } catch {
+    matchedTab = null;
+  }
+
+  if (matchedTab?.id) {
+    await chrome.tabs.update(matchedTab.id, { active: true });
+    if (matchedTab.windowId) {
+      await chrome.windows.update(matchedTab.windowId, { focused: true }).catch(() => {});
+    }
+    await activateBridgeOnTab(matchedTab.id, handoff);
+    return { ok: true, reusedTab: true, tabId: matchedTab.id, url: matchedTab.url || targetUrl };
+  }
+
+  const created = await chrome.tabs.create({ url: targetUrl, active: true });
+  return { ok: true, reusedTab: false, tabId: created?.id || null, url: targetUrl };
 }
 
 async function handleStartRecording(msg) {
@@ -577,6 +677,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       if (msg?.type === 'OPEN_VIEWER') {
         await openViewerTab(msg.lessonId || '', false);
+        sendResponse({ ok: true });
+        return;
+      }
+      if (msg?.type === 'SEND_TO_BRIDGE') {
+        sendResponse(await handleSendToBridge(msg));
+        return;
+      }
+      if (msg?.type === 'SAVE_BRIDGE_TARGET') {
+        const patch = msg.target === 'gemini'
+          ? { geminiUrl: sanitizeTargetUrl(msg.url, 'gemini') }
+          : { notebookUrl: sanitizeTargetUrl(msg.url, 'notebook') };
+        const nextSettings = await saveSettings(patch);
+        sendResponse({ ok: true, settings: nextSettings });
+        return;
+      }
+      if (msg?.type === 'CLEAR_BRIDGE_HANDOFF') {
+        await chrome.storage.local.remove(BRIDGE_HANDOFF_KEY);
         sendResponse({ ok: true });
         return;
       }

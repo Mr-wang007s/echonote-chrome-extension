@@ -1,5 +1,11 @@
 import { getSettings, saveSettings } from '../lib/settings.js';
 import { formatTime } from '../lib/transcript.js';
+import {
+  isNotebookUrl,
+  isSpecificNotebookUrl,
+  isGeminiUrl,
+  isGeminiGemUrl,
+} from '../lib/notebook.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -36,6 +42,8 @@ function siteLabel(url = '') {
   if (url.includes('youtube.com')) return 'YouTube';
   if (url.includes('ted.com')) return 'TED';
   if (url.includes('bilibili.com')) return 'Bilibili';
+  if (isNotebookUrl(url)) return 'Notebook';
+  if (isGeminiUrl(url)) return 'Gemini';
   if (/^chrome(-extension)?:/.test(url)) return '系统页';
   return '网页';
 }
@@ -52,7 +60,12 @@ async function refreshApiStatus() {
   const txt = $('apiStatusText');
   if (settings.apiKey) {
     pill.classList.add('ok');
-    txt.textContent = 'DeepSeek 已配置';
+    const url = String(settings.baseUrl || '').toLowerCase();
+    txt.textContent = url.includes('googleapis.com')
+      ? 'Gemini API'
+      : url.includes('deepseek.com') || !url
+        ? 'DeepSeek 已配置'
+        : 'AI 接口已配置';
   } else {
     pill.classList.remove('ok');
     txt.textContent = '设置 API Key';
@@ -65,6 +78,50 @@ async function refreshApiStatus() {
   });
 }
 
+async function renderBridgeView(tab) {
+  const url = (tab.url || '').split('#')[0];
+  const settings = await getSettings();
+  $('idleView').classList.add('hidden');
+  $('recView').classList.add('hidden');
+  $('bridgeView').classList.remove('hidden');
+
+  const isNb = isNotebookUrl(url);
+  const norm = (u) => String(u || '').replace(/\/+$/, '');
+  const btn = $('btnPinBridgeUrl');
+
+  if (isNb) {
+    $('bridgeSiteBadge').textContent = 'Google Notebook';
+    $('bridgePageTitle').textContent = (tab.title || 'Google Notebook').replace(/\s*-\s*NotebookLM\s*$/i, '');
+    if (isSpecificNotebookUrl(url)) {
+      const isDefault = norm(settings.notebookUrl) === norm(url);
+      $('bridgeStatusBadge').textContent = isDefault ? '当前默认目标' : '可一键绑定';
+      $('bridgeDesc').textContent = isDefault
+        ? '此笔记本已是 EchoNote 默认同步目标！在学习台点「Notebook 联动」将直接跳转到这里并自动填入精读内容。'
+        : '将当前笔记本设为默认后，每次在 EchoNote 学完演讲点「一键发送到 Notebook」即可直达导入。';
+      btn.textContent = isDefault ? '✓ 已是默认同步笔记本' : '📌 设为 EchoNote 默认同步笔记本';
+      btn.disabled = isDefault;
+    } else {
+      $('bridgeStatusBadge').textContent = '笔记本首页';
+      $('bridgeDesc').textContent = '请先点开你想用来存放英语演讲的笔记本，再点这里一键绑定为默认同步目标。';
+      btn.textContent = '请先点开一个具体笔记本';
+      btn.disabled = true;
+    }
+  } else {
+    $('bridgeSiteBadge').textContent = 'Gemini Pro';
+    $('bridgePageTitle').textContent = tab.title || 'Gemini Pro';
+    const isGem = isGeminiGemUrl(url);
+    const isDefault = norm(settings.geminiUrl) === norm(url);
+    $('bridgeStatusBadge').textContent = isGem ? '专属 Gem' : '对话页';
+    $('bridgeDesc').textContent = isGem
+      ? '将此专属英语私教 Gem 设为默认后，在 EchoNote 点「发送到 Gemini Pro」将直接进入此 Gem 陪练。'
+      : '建议在 Gemini 左侧新建专属英语私教 Gem（可在学习台「Notebook 联动」复制模板），再一键绑定为默认。';
+    btn.textContent = isDefault
+      ? (isGem ? '✓ 已是默认陪练 Gem' : '✓ 已是默认 Gemini 地址')
+      : (isGem ? '📌 设为默认 Gemini 陪练 Gem' : '📌 设为默认 Gemini 陪练地址');
+    btn.disabled = isDefault;
+  }
+}
+
 async function inspectCurrentTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   currentTab = tab || null;
@@ -74,6 +131,13 @@ async function inspectCurrentTab() {
     $('btnGrabOnly').disabled = true;
     return;
   }
+
+  if (isNotebookUrl(tab.url || '') || isGeminiUrl(tab.url || '')) {
+    await renderBridgeView(tab);
+    return;
+  }
+  $('bridgeView').classList.add('hidden');
+  $('idleView').classList.remove('hidden');
 
   $('siteBadge').textContent = siteLabel(tab.url || '');
   $('pageTitle').textContent = (tab.title || tab.url || '').replace(/\s*-\s*YouTube\s*$/i, '');
@@ -118,6 +182,7 @@ async function inspectCurrentTab() {
 }
 
 function renderRecordingView(session, liveStatus) {
+  $('bridgeView').classList.add('hidden');
   $('idleView').classList.add('hidden');
   $('recView').classList.remove('hidden');
 
@@ -192,6 +257,29 @@ $('btnApiStatus').addEventListener('click', () => {
 
 $('btnOpenViewer').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'OPEN_VIEWER' });
+});
+
+$('btnBridgeOpenViewer').addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'OPEN_VIEWER' });
+});
+
+$('btnPinBridgeUrl').addEventListener('click', async () => {
+  if (!currentTab?.url) return;
+  const url = currentTab.url.split('#')[0];
+  const target = isNotebookUrl(url) ? 'notebook' : 'gemini';
+  const res = await chrome.runtime.sendMessage({
+    type: 'SAVE_BRIDGE_TARGET',
+    target,
+    url,
+  });
+  if (res?.ok) {
+    showInfo(
+      target === 'notebook'
+        ? '已设为默认同步笔记本！以后在学习台点「Notebook 联动」将一键直达。'
+        : '已设为默认 Gemini 陪练地址！'
+    );
+    await renderBridgeView(currentTab);
+  }
 });
 
 $('btnGrabOnly').addEventListener('click', async () => {

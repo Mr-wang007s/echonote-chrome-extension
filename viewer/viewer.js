@@ -6,7 +6,20 @@ import {
   storeVideoBlob,
   getVideoBlob,
 } from '../lib/db.js';
-import { getSettings, saveSettings } from '../lib/settings.js';
+import { getSettings, saveSettings, AI_PROVIDER_PRESETS } from '../lib/settings.js';
+import {
+  DEFAULT_NOTEBOOK_URL,
+  DEFAULT_GEMINI_URL,
+  sanitizeTargetUrl,
+  getLessonStudyStats,
+  buildNotebookSourceMarkdown,
+  buildMultiLessonNotebookPack,
+  buildNotebookAudioPrompt,
+  buildNotebookQuizPrompt,
+  buildNotebookRetellPrompt,
+  buildGeminiCoachPrompt,
+  buildGeminiGemInstruction,
+} from '../lib/notebook.js';
 import {
   formatTime,
   parseAnyTranscript,
@@ -61,6 +74,10 @@ const state = {
   organizeAbort: null,
   // Selection state for add-vocab
   pendingSelection: null,
+  // Notebook & Gemini Hub state
+  notebookMode: 'full',
+  geminiCoachMode: 'sentences',
+  selectedMultiLessonIds: new Set(),
   rafId: null,
   toastTimer: null,
 };
@@ -84,6 +101,34 @@ function downloadBlob(blob, filename) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function formatShortDateTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function getAllSentences(lesson = state.currentLesson) {
@@ -293,7 +338,13 @@ function updateMasteryUi() {
   }
 
   const hasZh = paras.some((p) => Boolean(p.zh));
-  $('btnOrganizeText').textContent = hasZh && !state.currentLesson?.isSample ? '重新整理' : 'DeepSeek 整理';
+  const baseUrl = String(state.settings?.baseUrl || '').toLowerCase();
+  const providerName = baseUrl.includes('googleapis.com')
+    ? 'Gemini API'
+    : baseUrl.includes('deepseek.com') || !baseUrl
+      ? 'DeepSeek'
+      : 'AI';
+  $('btnOrganizeText').textContent = hasZh && !state.currentLesson?.isSample ? '重新整理' : `${providerName} 整理`;
 }
 
 async function updateNoticeBar() {
@@ -872,6 +923,12 @@ function renderLibraryList(query = '') {
       tag.textContent = '含视频';
       meta.appendChild(tag);
     }
+    if (item.notebookSyncedAt) {
+      const tag = document.createElement('span');
+      tag.className = 'lib-tag nb';
+      tag.textContent = '已入 Notebook';
+      meta.appendChild(tag);
+    }
     if (item.status === 'organized') {
       const tag = document.createElement('span');
       tag.className = 'lib-tag ok';
@@ -929,10 +986,242 @@ async function openSettingsModal() {
   $('setModel').value = s.model || 'deepseek-chat';
   $('setTargetLevel').value = s.targetLevel || '六级 / 雅思核心 (CET-6 / IELTS)';
   $('setMaxVocab').value = s.maxVocabPerParagraph || 5;
+  $('setNotebookUrl').value = s.notebookUrl && s.notebookUrl !== DEFAULT_NOTEBOOK_URL ? s.notebookUrl : '';
+  $('setGeminiUrl').value = s.geminiUrl && s.geminiUrl !== DEFAULT_GEMINI_URL ? s.geminiUrl : '';
   $('setAutoOpen').checked = s.autoOpenViewer !== false;
   $('setAutoOrganize').checked = Boolean(s.autoOrganizeAfterStop);
+  $('setNotebookAutoFill').checked = s.notebookAutoFill !== false;
   $('testApiResult').classList.add('hidden');
   $('settingsModal').classList.remove('hidden');
+}
+
+// -------------------- Notebook & Gemini Pro Integration Hub --------------------
+
+function switchNotebookTab(tabName) {
+  document.querySelectorAll('.nb-tab').forEach((b) =>
+    b.classList.toggle('active', b.dataset.nbtab === tabName)
+  );
+  document.querySelectorAll('.nbtab-pane').forEach((p) =>
+    p.classList.toggle('hidden', p.id !== `nbtab-${tabName}`)
+  );
+}
+
+function getSelectedLessonsForNotebook() {
+  const current = state.currentLesson;
+  if (!current) return [];
+  if (!$('nbIncludeMulti').checked) return [current];
+  const extras = state.lessons.filter(
+    (l) => l.id !== current.id && state.selectedMultiLessonIds.has(l.id)
+  );
+  return [current, ...extras];
+}
+
+function renderMultiLessonSelector() {
+  const wrap = $('nbMultiListWrap');
+  wrap.textContent = '';
+  const others = state.lessons.filter((l) => l.id !== state.currentLesson?.id);
+  if (others.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'nb-multi-meta';
+    empty.textContent = '学习库中暂无其他课程可合并。';
+    wrap.appendChild(empty);
+    return;
+  }
+
+  for (const item of others) {
+    const label = document.createElement('label');
+    label.className = 'nb-multi-item';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = state.selectedMultiLessonIds.has(item.id);
+    cb.addEventListener('change', () => {
+      if (cb.checked) state.selectedMultiLessonIds.add(item.id);
+      else state.selectedMultiLessonIds.delete(item.id);
+      refreshNotebookPreview();
+    });
+
+    const title = document.createElement('span');
+    title.className = 'nb-multi-title';
+    title.textContent = item.title || '未命名演讲';
+
+    const st = getLessonStudyStats(item);
+    const meta = document.createElement('span');
+    meta.className = 'nb-multi-meta';
+    meta.textContent = `${st.vocabCount} 词${item.notebookSyncedAt ? ' · 已同步' : ''}`;
+
+    label.append(cb, title, meta);
+    wrap.appendChild(label);
+  }
+}
+
+function refreshNotebookSyncBadge() {
+  const pill = $('nbSyncBadge');
+  const ts = state.currentLesson?.notebookSyncedAt;
+  if (ts) {
+    pill.textContent = `已同步 · ${formatShortDateTime(ts)}`;
+    pill.classList.add('synced');
+  } else {
+    pill.textContent = '尚未同步';
+    pill.classList.remove('synced');
+  }
+}
+
+function refreshNotebookPreview() {
+  const lessons = getSelectedLessonsForNotebook();
+  if (lessons.length === 0) {
+    $('nbPreviewText').value = '';
+    $('nbPreviewMeta').textContent = '';
+    return;
+  }
+  const md = lessons.length > 1
+    ? buildMultiLessonNotebookPack(lessons, { mode: state.notebookMode })
+    : buildNotebookSourceMarkdown(lessons[0], { mode: state.notebookMode });
+
+  $('nbPreviewText').value = md;
+  const totalVocab = lessons.reduce((sum, l) => sum + getLessonStudyStats(l).vocabCount, 0);
+  const totalUnmastered = lessons.reduce((sum, l) => sum + getLessonStudyStats(l).unmasteredCount, 0);
+  $('nbPreviewMeta').textContent = `共 ${lessons.length} 篇 · 待攻克 ${totalUnmastered} 段 · ${totalVocab} 词 · ${md.length.toLocaleString()} 字`;
+}
+
+function refreshGeminiPromptPreview() {
+  if (!state.currentLesson) return;
+  const targetLevel = state.settings?.targetLevel || '六级 / 雅思核心 (CET-6 / IELTS)';
+  $('nbGeminiPromptText').value = buildGeminiCoachPrompt(state.currentLesson, {
+    mode: state.geminiCoachMode,
+    targetLevel,
+  });
+}
+
+async function openNotebookModal(defaultTab = 'notebook') {
+  if (!state.currentLesson) return;
+  const s = await getSettings();
+  state.settings = s;
+  state.lessons = await listLessons();
+  state.notebookMode = s.notebookDefaultMode || 'full';
+
+  $('nbTargetUrl').value = s.notebookUrl && s.notebookUrl !== DEFAULT_NOTEBOOK_URL ? s.notebookUrl : '';
+  $('nbGeminiUrl').value = s.geminiUrl && s.geminiUrl !== DEFAULT_GEMINI_URL ? s.geminiUrl : '';
+  $('nbAutoFill').checked = s.notebookAutoFill !== false;
+  $('nbIncludeMulti').checked = false;
+  $('nbMultiListWrap').classList.add('hidden');
+  state.selectedMultiLessonIds.clear();
+
+  document.querySelectorAll('.nb-mode-card').forEach((btn) =>
+    btn.classList.toggle('active', btn.dataset.nbmode === state.notebookMode)
+  );
+  document.querySelectorAll('.nb-coach-tab').forEach((btn) =>
+    btn.classList.toggle('active', btn.dataset.coach === state.geminiCoachMode)
+  );
+
+  renderMultiLessonSelector();
+  refreshNotebookSyncBadge();
+  refreshNotebookPreview();
+  refreshGeminiPromptPreview();
+  $('nbGemInstructionText').value = buildGeminiGemInstruction(s.targetLevel);
+
+  switchNotebookTab(defaultTab);
+  $('notebookModal').classList.remove('hidden');
+}
+
+async function sendToBridgeOrFallback(payload, fallbackUrl) {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'SEND_TO_BRIDGE',
+        ...payload,
+      });
+      if (res?.ok) return res;
+    } catch {
+      // Fallback below
+    }
+  }
+  window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+  return { ok: true, fallback: true };
+}
+
+async function handleSendToNotebook() {
+  const lessons = getSelectedLessonsForNotebook();
+  const content = $('nbPreviewText').value.trim();
+  if (!content) return showToast('精读内容为空，请先导入或整理文稿');
+
+  const targetUrl = sanitizeTargetUrl($('nbTargetUrl').value, 'notebook');
+  const autoFill = $('nbAutoFill').checked;
+  state.settings = await saveSettings({
+    notebookUrl: targetUrl,
+    notebookDefaultMode: state.notebookMode,
+    notebookAutoFill: autoFill,
+  });
+
+  await copyTextToClipboard(content);
+
+  const now = Date.now();
+  for (const l of lessons) {
+    l.notebookSyncedAt = now;
+    await saveLesson(l);
+  }
+  if (state.currentLesson) state.currentLesson.notebookSyncedAt = now;
+  state.lessons = await listLessons();
+  refreshNotebookSyncBadge();
+
+  const sourceTitle = lessons.length > 1
+    ? `EchoNote 合集（${lessons.length} 篇）· ${lessons[0].title || '英语演讲'}`
+    : (lessons[0]?.title || 'EchoNote 英语演讲精读');
+
+  const modeLabels = {
+    full: '完整双语精读源',
+    'weak-spots': '薄弱项强化包',
+    'vocab-only': '词汇短语精华卡',
+  };
+
+  await sendToBridgeOrFallback(
+    {
+      target: 'notebook',
+      targetUrl,
+      sourceTitle,
+      modeLabel: modeLabels[state.notebookMode] || '',
+      statsText: $('nbPreviewMeta').textContent || '',
+      content,
+      audioPrompt: buildNotebookAudioPrompt(lessons[0], { language: 'en-focus' }),
+      quizPrompt: buildNotebookQuizPrompt(lessons[0]),
+      autoFill,
+    },
+    targetUrl
+  );
+
+  $('notebookModal').classList.add('hidden');
+  showToast('已打开 Notebook 并触发自动填入（正文已同步复制备用）', 3400);
+}
+
+async function handleSendToGemini() {
+  const prompt = $('nbGeminiPromptText').value.trim();
+  if (!prompt) return showToast('陪练指令为空');
+
+  const targetUrl = sanitizeTargetUrl($('nbGeminiUrl').value, 'gemini');
+  state.settings = await saveSettings({ geminiUrl: targetUrl });
+  await copyTextToClipboard(prompt);
+
+  const coachLabels = {
+    sentences: '造句与写作精批',
+    retell: '演讲复述私教',
+    debate: '口语对话与辩论',
+  };
+
+  await sendToBridgeOrFallback(
+    {
+      target: 'gemini',
+      targetUrl,
+      sourceTitle: state.currentLesson?.title || 'EchoNote 英语演讲陪练',
+      modeLabel: coachLabels[state.geminiCoachMode] || 'Gemini Pro 陪练',
+      statsText: `模式：${coachLabels[state.geminiCoachMode] || '陪练'} · 建议发送前点「+」挂载 Notebook`,
+      content: prompt,
+      autoFill: state.settings.notebookAutoFill !== false,
+    },
+    targetUrl
+  );
+
+  $('notebookModal').classList.add('hidden');
+  showToast('已打开 Gemini Pro 并准备填入陪练指令（已复制备用）', 3400);
 }
 
 function openImportModal(tab = 'transcript') {
@@ -966,12 +1255,17 @@ async function handleExport(kind) {
   const lesson = state.currentLesson;
   if (!lesson) return;
 
+  if (kind === 'notebook-hub') {
+    await openNotebookModal('notebook');
+    return;
+  }
+
   // Helpful guard when user exports study sheet before running DeepSeek translation/vocab
   const hasZh = (lesson.paragraphs || []).some((p) => Boolean(p.zh));
   const hasCues = (lesson.rawCues || []).length > 0;
-  if (['print', 'html', 'md', 'anki', 'srt'].includes(kind) && !hasZh && hasCues && !lesson.isSample) {
+  if (['print', 'html', 'md', 'anki', 'srt', 'notebook-md'].includes(kind) && !hasZh && hasCues && !lesson.isSample) {
     const goOrganize = confirm(
-      '当前精读稿尚未生成中文翻译与重点词表（导出后右侧词表和中文译文将为空）。\n\n点「确定」先用 DeepSeek 整理双语与词表；点「取消」仅导出英文版。'
+      '当前精读稿尚未生成中文翻译与重点词表（导出后右侧词表和中文译文将为空）。\n\n点「确定」先用 AI 整理双语与词表；点「取消」仅导出英文版。'
     );
     if (goOrganize) {
       runDeepSeekOrganize();
@@ -980,6 +1274,13 @@ async function handleExport(kind) {
   }
 
   const base = sanitizeFilename(lesson.title || 'EchoNote');
+
+  if (kind === 'notebook-md') {
+    const md = buildNotebookSourceMarkdown(lesson, { mode: 'full' });
+    downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${base}_Notebook精读包.md`);
+    showToast('已导出 Notebook 精读包 (.md)，可直接拖入 NotebookLM');
+    return;
+  }
 
   if (kind === 'print') {
     window.print();
@@ -1172,9 +1473,94 @@ function bindEvents() {
 
   $('btnOrganize').addEventListener('click', runDeepSeekOrganize);
   $('btnCancelOrganize').addEventListener('click', () => state.organizeAbort?.abort());
+  $('btnNotebookHub').addEventListener('click', () => openNotebookModal('notebook'));
 
   $('btnImport').addEventListener('click', () => openImportModal('transcript'));
   $('btnSettings').addEventListener('click', openSettingsModal);
+
+  // Notebook & Gemini Pro Hub modal bindings
+  document.querySelectorAll('.nb-tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchNotebookTab(tab.dataset.nbtab));
+  });
+
+  document.querySelectorAll('.nb-mode-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      state.notebookMode = card.dataset.nbmode;
+      document.querySelectorAll('.nb-mode-card').forEach((c) =>
+        c.classList.toggle('active', c === card)
+      );
+      refreshNotebookPreview();
+    });
+  });
+
+  $('nbIncludeMulti').addEventListener('change', (e) => {
+    $('nbMultiListWrap').classList.toggle('hidden', !e.target.checked);
+    refreshNotebookPreview();
+  });
+
+  $('btnSendNotebook').addEventListener('click', handleSendToNotebook);
+
+  $('btnDownloadNotebookMd').addEventListener('click', async () => {
+    const md = $('nbPreviewText').value.trim();
+    if (!md) return showToast('没有可导出的内容');
+    const base = sanitizeFilename(state.currentLesson?.title || 'EchoNote');
+    const suffix = state.notebookMode === 'weak-spots' ? '_薄弱项' : state.notebookMode === 'vocab-only' ? '_词表精华' : '_Notebook精读包';
+    downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${base}${suffix}.md`);
+    showToast('已下载 Markdown 精读包，可直接拖进 NotebookLM');
+  });
+
+  $('btnCopyNotebookMd').addEventListener('click', async () => {
+    const md = $('nbPreviewText').value.trim();
+    if (!md) return showToast('没有可复制的内容');
+    await copyTextToClipboard(md);
+    showToast('已复制精读包正文，可在 Notebook 点「添加来源 → 复制的文字」粘贴');
+  });
+
+  $('btnCopyAudioEn').addEventListener('click', async () => {
+    await copyTextToClipboard(buildNotebookAudioPrompt(state.currentLesson, { language: 'en-focus' }));
+    showToast('已复制英文 Audio Overview 播客精讲指令');
+  });
+
+  $('btnCopyAudioZh').addEventListener('click', async () => {
+    await copyTextToClipboard(buildNotebookAudioPrompt(state.currentLesson, { language: 'bilingual' }));
+    showToast('已复制中英双语播客复盘指令');
+  });
+
+  $('btnCopyNbQuiz').addEventListener('click', async () => {
+    await copyTextToClipboard(buildNotebookQuizPrompt(state.currentLesson));
+    showToast('已复制针对性测验/闪卡指令');
+  });
+
+  $('btnCopyNbRetell').addEventListener('click', async () => {
+    await copyTextToClipboard(buildNotebookRetellPrompt(state.currentLesson));
+    showToast('已复制 3 分钟英文复述提纲指令');
+  });
+
+  document.querySelectorAll('.nb-coach-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.geminiCoachMode = btn.dataset.coach;
+      document.querySelectorAll('.nb-coach-tab').forEach((b) =>
+        b.classList.toggle('active', b === btn)
+      );
+      refreshGeminiPromptPreview();
+    });
+  });
+
+  $('btnSendGemini').addEventListener('click', handleSendToGemini);
+
+  $('btnCopyGeminiPrompt').addEventListener('click', async () => {
+    const text = $('nbGeminiPromptText').value.trim();
+    if (!text) return;
+    await copyTextToClipboard(text);
+    showToast('已复制 Gemini Pro 陪练指令');
+  });
+
+  $('btnCopyGemInstruction').addEventListener('click', async () => {
+    const text = $('nbGemInstructionText').value.trim();
+    if (!text) return;
+    await copyTextToClipboard(text);
+    showToast('已复制专属英语私教 Gem 系统指令');
+  });
 
   $('btnExportMenu').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1239,7 +1625,7 @@ function bindEvents() {
         contextSentence: sel.contextSentence,
         settings,
       });
-      await addVocabToParagraph(sel.paraId, entry);
+      await addVocabToParagraph(sel.paraId, { ...entry, userAdded: true });
     } catch (err) {
       showToast(`查词失败：${err?.message || err}`);
     }
@@ -1271,6 +1657,7 @@ function bindEvents() {
       phonetic: $('vmPhonetic').value.trim(),
       pos: $('vmPos').value.trim(),
       meaning,
+      userAdded: true,
     });
     $('vocabModal').classList.add('hidden');
   });
@@ -1286,6 +1673,18 @@ function bindEvents() {
   });
 
   // Settings modal handlers
+  $('btnPresetDeepSeek').addEventListener('click', () => {
+    $('setBaseUrl').value = AI_PROVIDER_PRESETS.deepseek.baseUrl;
+    $('setModel').value = AI_PROVIDER_PRESETS.deepseek.model;
+    showToast('已填入 DeepSeek 官方接口预设');
+  });
+
+  $('btnPresetGeminiApi').addEventListener('click', () => {
+    $('setBaseUrl').value = AI_PROVIDER_PRESETS.gemini.baseUrl;
+    $('setModel').value = AI_PROVIDER_PRESETS.gemini.model;
+    showToast('已填入 Gemini API (AI Studio) 预设，请填 AI Studio API Key');
+  });
+
   $('btnToggleKey').addEventListener('click', () => {
     const inp = $('setApiKey');
     const isPwd = inp.type === 'password';
@@ -1319,8 +1718,11 @@ function bindEvents() {
       model: $('setModel').value,
       targetLevel: $('setTargetLevel').value,
       maxVocabPerParagraph: Number($('setMaxVocab').value) || 5,
+      notebookUrl: $('setNotebookUrl').value,
+      geminiUrl: $('setGeminiUrl').value,
       autoOpenViewer: $('setAutoOpen').checked,
       autoOrganizeAfterStop: $('setAutoOrganize').checked,
+      notebookAutoFill: $('setNotebookAutoFill').checked,
     });
     $('settingsModal').classList.add('hidden');
     await updateNoticeBar();

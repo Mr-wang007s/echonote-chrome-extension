@@ -408,3 +408,49 @@ body {
   line-height: 1.45;
   border-top: 1px solid #e4d8c4;
 }
+
+.bridge-card {
+  background: #fbf7ee;
+  border: 1px solid #c9dec3;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 8px;
+}
+
+.site-badge.nb {
+  background: #e2ddf8;
+  color: #2f2563;
+}
+
+.bridge-desc {
+  margin: 6px 0 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #594c3d;
+}
+
+.btn-bridge {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: none;
+  background: #17342b;
+  color: #f6efe2;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-bridge:hover:not(:disabled) {
+  background: #21483c;
+}
+
+.btn-bridge:disabled {
+  background: #cbe6be;
+  color: #17381d;
+  cursor: default;
+}
+
+.full-w {
+  width: 100%;
+}

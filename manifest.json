@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "EchoNote · 演讲录屏精听背诵",
-  "version": "1.0.0",
-  "description": "录制 YouTube / TED / Bilibili 英语演讲，抓取时间轴字幕，接入 DeepSeek API 整理双语段落、音标与重点词表，提供左视频右文稿的反复学习背诵工作台。",
+  "version": "1.1.0",
+  "description": "录制 YouTube / TED / Bilibili 英语演讲，抓取时间轴字幕，整理双语段落与音标词表，提供双栏精听背诵工作台，并一键打通 Google Notebook (NotebookLM) 与 Gemini Pro 深度复习输出。",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -36,7 +36,10 @@
     "https://www.youtube.com/*",
     "https://m.youtube.com/*",
     "https://www.ted.com/*",
-    "https://*.bilibili.com/*"
+    "https://*.bilibili.com/*",
+    "https://notebooklm.google.com/*",
+    "https://notebook.google/*",
+    "https://gemini.google.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*",
@@ -52,6 +55,17 @@
       ],
       "js": [
         "content/caption-capture.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://notebooklm.google.com/*",
+        "https://notebook.google/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/notebook-bridge.js"
       ],
       "run_at": "document_idle"
     }

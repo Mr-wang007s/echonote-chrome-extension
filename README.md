@@ -1,6 +1,6 @@
 # EchoNote · 演讲录屏双语精听与背诵 Chrome 插件
 
-一款零构建依赖的 **Chrome 扩展（Manifest V3）**：一键录制 YouTube / TED / Bilibili 等英语演讲视频与音频，自动抓取时间轴英文字幕，接入 **DeepSeek API** 整理成「**左侧演讲视频 + 右侧羊皮纸双语文稿与边栏音标词表**」的本地离线学习工作台，方便反复精听、跟读和背诵。
+一款零构建依赖的 **Chrome 扩展（Manifest V3）**：一键录制 YouTube / TED / Bilibili 等英语演讲视频与音频，自动抓取时间轴英文字幕，接入 **DeepSeek / OpenAI 兼容 API** 整理成「**左侧演讲视频 + 右侧羊皮纸双语文稿与边栏音标词表**」的本地离线学习工作台，并深度打通 **Google Notebook（原 NotebookLM）与 Gemini Pro**，构建「精听跟读输入 → Notebook 多模态复习 → Gemini Pro 实战陪练」完整闭环。
 
 ---
 
@@ -10,8 +10,11 @@
 
 1. **录屏留档**：边看边把演讲者画面与声音录下来，离线保存在浏览器本地，随时反复回看。
 2. **时间轴字幕抓取**：自动提取演讲者的英文原声字幕与精确时间戳，合并断句。
-3. **AI 精读整理（DeepSeek API）**：自动校对标点分段、生成地道中文译文，并按目标难度提取核心单词（绿色高亮）与地道短语（蓝色高亮）+ 国际音标 + 词性释义。
+3. **AI 精读整理（DeepSeek / Gemini API 等 OpenAI 兼容接口）**：自动校对标点分段、生成地道中文译文，并按目标难度提取核心单词（绿色高亮）与地道短语（蓝色高亮）+ 国际音标 + 词性释义。
 4. **左视频右文稿背诵工作台**：点击右侧任意句子即可跳播对应视频片段，支持单句复读、句末停顿跟读、A-B 区间循环，以及遮盖中文、遮盖英文、挖空高亮词等背诵模式。
+5. **一键打通 Google Notebook（NotebookLM）与 Gemini Pro**：
+   - **智能知识源打包**：支持「完整双语精读源」「仅未背熟薄弱项强化包」「跨篇词汇短语精华卡」三种模式，自动置顶你划词收藏的难点表达与原句例句，支持多课合并导入。
+   - **页面级自动桥接浮条**：点击「一键发送到 Notebook / Gemini Pro」后自动复用或打开你绑定的专属笔记本 / Gem，在目标页自动定位「添加来源 → 复制的文字」或 Gemini 对话框并填入内容（支持一键复制 Audio Overview 播客指令、闪卡测验指令与专属私教 Gem 模板）。
 
 ---
 
@@ -25,16 +28,18 @@ ted-shadow-recorder/
 ├── background.js              # Service Worker：录制状态机、Offscreen 调度、三层字幕提取与偏移对齐
 ├── offscreen.html / .js       # 后台离屏录制页：持有 MediaStream / MediaRecorder、声音环回、分片写库
 ├── content/
-│   └── caption-capture.js     # 内容脚本：识别视频元数据、抓取网页文稿面板、实时监听画面 CC 字幕
+│   ├── caption-capture.js     # 内容脚本：识别视频元数据、抓取网页文稿面板、实时监听画面 CC 字幕
+│   └── notebook-bridge.js     # NotebookLM & Gemini 页面桥接浮条（Shadow DOM 隔离，仅联动触发时激活）
 ├── lib/
 │   ├── db.js                  # IndexedDB 封装 + 纯 JS WebM EBML Duration 时长头修补器
 │   ├── transcript.js          # JSON3/SRT/VTT 解析、滚动字幕去重、句界分段、安全高亮分词、多格式导出
-│   ├── deepseek.js            # DeepSeek API 客户端（JSON Mode 分块整理、词句对齐、划词查词、重试）
-│   ├── settings.js            # chrome.storage.local 设置管理（API Key 仅存本地）
+│   ├── notebook.js            # Notebook 精读包/薄弱项/多课合并打包器 + Studio 播客/测验与 Gemini 陪练 Prompt
+│   ├── deepseek.js            # OpenAI 兼容 API 客户端（DeepSeek / Gemini AI Studio 分块整理、词句对齐、查词）
+│   ├── settings.js            # chrome.storage.local 设置管理（API 预设 + 默认 Notebook/Gem 链接）
 │   └── sample-lesson.js       # 内置排版演示课程
-├── popup/                     # 扩展弹窗：页签检测、字幕状态、720p/1080p 与自动整理开关、录制控制
-├── viewer/                    # 双栏学习台：左视频播放器 + 右双语精读文稿与边栏词表 + 导入/导出/背诵模式
-└── tests/transcript.test.mjs  # Node 原生单元测试（14 项核心逻辑与二进制 WebM 修补测试）
+├── popup/                     # 扩展弹窗：录制控制 + 在 Notebook/Gemini 页自动显示「一键绑定默认目标」卡片
+├── viewer/                    # 双栏学习台 + 「Notebook & Gemini Pro 联动中心」弹窗
+└── tests/                     # Node 原生单元测试（transcript.test.mjs + notebook.test.mjs）
 ```
 
 ### 2. MV3 标签页录屏、声音环回与 WebM 时长修补
@@ -82,13 +87,26 @@ ted-shadow-recorder/
    - 点击 **「开始录屏 + 抓取字幕」**，演讲结束后点 **「停止并打开学习台」**。
 3. 在双栏学习台反复精听背诵：
    - **快捷键**：`Space` 播放/暂停 · `←`/`→` 上/下一句 · `R` 单句复读 · `B` 遮盖中文 · `E` 遮盖英文 · `C` 挖空高亮词 · `S` 切换画面字幕。
-   - **自定义词卡**：在右侧英文段落划选任意单词或短语，即可调用 DeepSeek 释义并加入该段边栏词表。
-   - **导出**：支持下载录制视频 (`.webm`)、打印 / 保存 PDF、独立可交互 HTML 精读页、Markdown 笔记、Anki 词表 (`.tsv`)、双语字幕 (`.srt`) 和 JSON 备份。
+   - **自定义词卡**：在右侧英文段落划选任意单词或短语，即可调用 AI 释义并加入该段边栏词表（自动标记为 `★划词收藏`，同步到 Notebook 时会置顶强化）。
+   - **导出**：支持下载录制视频 (`.webm`)、打印 / 保存 PDF、独立可交互 HTML 精读页、Markdown 笔记、Notebook 精读包 (`.md`)、Anki 词表 (`.tsv`)、双语字幕 (`.srt`) 和 JSON 备份。
+
+### 3. 联动 Google Notebook（NotebookLM）与 Gemini Pro
+
+1. **绑定默认学习笔记本（只需 1 秒）**：在 Chrome 打开你的 Google Notebook 英语笔记本页面，点击浏览器右上角 **EchoNote 图标 →「📌 设为 EchoNote 默认同步笔记本」**。
+2. **一键同步精读知识源**：在双栏学习台点击右上角 **「◈ Notebook 联动」**：
+   - 选择 **完整精读源**、**薄弱项强化包（仅未背熟段落）** 或 **词汇短语精华卡**（支持勾选多篇课程合并同步）。
+   - 点击 **「⚡ 一键发送到 Notebook」**，扩展会自动切换到你的笔记本页面并弹出 EchoNote 同步浮条，自动点击「添加来源 → 复制的文字」并填入精读正文（你只需确认并点「插入」）。
+   - 随后点浮条或弹窗里的 **「🎙 复制播客指令」 / 「🧠 复制测验指令」**，即可让 Notebook Studio 围绕你的生词与薄弱段生成 Audio Overview 双人播客或闪卡测验。
+3. **一键去 Gemini Pro 实战陪练**：
+   - 切到弹窗的 **「3. 专属私教 Gem 模板」**，复制系统指令在 Gemini Pro 中新建一个专属英语私教 Gem，并在该 Gem 页面点 EchoNote 图标绑定为默认。
+   - 学完每篇演讲后，在 **「2. Gemini Pro 实战陪练」** 选择「造句精批 / 演讲复述 / 观点辩论」，点击 **「✦ 一键发送到 Gemini Pro」** 即可自动填入指令（发送前点输入框 `+` 挂载你的 Notebook 效果更佳）。
+
+> **小提示**：Gemini Pro 消费者订阅（用于 Notebook & Gemini 网页端）与 Google AI Studio 开发者 API 是两套独立计费体系。日常推荐在 EchoNote 中继续使用低成本的 DeepSeek API 做字幕整理，同时用「Notebook 联动」充分发挥 Gemini Pro 与 Notebook 的高额度优势。
 
 ---
 
 ## 本地测试
 
 ```bash
-node --test tests/transcript.test.mjs
+node --test tests/*.test.mjs
 ```

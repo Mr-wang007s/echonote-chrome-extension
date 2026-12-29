@@ -25,15 +25,22 @@
     </div>
 
     <div class="tb-right">
-      <button id="btnOrganize" class="tb-btn accent" title="使用 DeepSeek API 整理双语段落、音标与核心词汇">
+      <button id="btnOrganize" class="tb-btn accent" title="使用 AI 接口整理双语段落、音标与核心词汇">
         <span class="ico">✦</span>
         <span id="btnOrganizeText">DeepSeek 整理</span>
+      </button>
+      <button id="btnNotebookHub" class="tb-btn notebook" title="一键同步精读包到 Google Notebook (NotebookLM) 或启动 Gemini Pro 陪练">
+        <span class="ico">◈</span>
+        <span>Notebook 联动</span>
       </button>
       <button id="btnImport" class="tb-btn" title="导入视频文件、SRT/VTT 字幕或粘贴英文文稿">导入</button>
 
       <div class="menu-wrap">
         <button id="btnExportMenu" class="tb-btn" title="导出学习笔记、词表或视频">导出 ▾</button>
         <div id="exportDropdown" class="dropdown hidden">
+          <button data-export="notebook-hub">◈ 发送到 Notebook / Gemini 联动…</button>
+          <button data-export="notebook-md">导出 Notebook 精读包 (.md)</button>
+          <div class="dropdown-sep"></div>
           <button data-export="video">下载录制视频 (.webm/.mp4)</button>
           <button data-export="print">打印 / 保存 PDF 精读稿</button>
           <button data-export="html">导出独立 HTML 精读页</button>
@@ -44,7 +51,7 @@
         </div>
       </div>
 
-      <button id="btnSettings" class="tb-btn icon-only" title="DeepSeek API 与偏好设置">⚙</button>
+      <button id="btnSettings" class="tb-btn icon-only" title="AI 接口与 Notebook 联动设置">⚙</button>
     </div>
   </header>
 
@@ -202,21 +209,27 @@
     </div>
   </div>
 
-  <!-- Settings Modal (DeepSeek API) -->
+  <!-- Settings Modal (AI API & Notebook Integration) -->
   <div id="settingsModal" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>设置 · DeepSeek API</h3>
+        <h3>设置 · AI 接口与 Notebook 联动</h3>
         <button class="close-btn" data-close="settingsModal">×</button>
       </div>
       <div class="modal-body form-stack">
+        <div class="preset-row">
+          <span class="preset-label">快捷预设：</span>
+          <button id="btnPresetDeepSeek" class="preset-chip" type="button">DeepSeek 官方</button>
+          <button id="btnPresetGeminiApi" class="preset-chip" type="button">Gemini API (AI Studio)</button>
+        </div>
+
         <label class="field">
-          <span>DeepSeek API Key</span>
+          <span>API Key</span>
           <div class="secret-row">
-            <input id="setApiKey" class="field-input" type="password" placeholder="sk-..." autocomplete="off">
+            <input id="setApiKey" class="field-input" type="password" placeholder="sk-... 或 AI Studio API Key" autocomplete="off">
             <button id="btnToggleKey" class="tb-btn" type="button">显示</button>
           </div>
-          <small>仅保存在你的本地 Chrome 浏览器中，不会上传到任何第三方服务器。</small>
+          <small>仅保存在本地 Chrome 中。注：Gemini Pro 网页订阅与 AI Studio API 独立计费；建议保留 DeepSeek 整理文稿，并用「Notebook 联动」发挥 Gemini Pro 订阅价值。</small>
         </label>
 
         <div class="field-grid">
@@ -230,6 +243,8 @@
             <datalist id="modelOptions">
               <option value="deepseek-chat"></option>
               <option value="deepseek-reasoner"></option>
+              <option value="gemini-2.5-flash"></option>
+              <option value="gemini-2.5-pro"></option>
             </datalist>
           </label>
         </div>
@@ -251,13 +266,30 @@
           </label>
         </div>
 
+        <div class="settings-divider">Notebook & Gemini Pro 联动默认地址</div>
+
+        <label class="field">
+          <span>默认 Google Notebook 笔记本链接</span>
+          <input id="setNotebookUrl" class="field-input" type="url" placeholder="https://notebooklm.google.com/notebook/...">
+          <small>留空默认打开 Notebook 首页；填入具体笔记本链接可一键直达。在 Notebook 页面点浏览器右上角 EchoNote 图标也可一键绑定。</small>
+        </label>
+
+        <label class="field">
+          <span>默认 Gemini Pro / 专属 Gem 链接</span>
+          <input id="setGeminiUrl" class="field-input" type="url" placeholder="https://gemini.google.com/app 或 https://gemini.google.com/gem/...">
+        </label>
+
         <label class="check-row">
           <input id="setAutoOpen" type="checkbox" checked>
           <span>停止录屏后自动打开双栏学习台</span>
         </label>
         <label class="check-row">
           <input id="setAutoOrganize" type="checkbox">
-          <span>停止录屏后自动调用 DeepSeek 整理文稿与翻译</span>
+          <span>停止录屏后自动调用 AI 整理文稿与翻译</span>
+        </label>
+        <label class="check-row">
+          <input id="setNotebookAutoFill" type="checkbox" checked>
+          <span>发送到 Notebook / Gemini 后自动定位输入框并填入内容</span>
         </label>
 
         <div id="testApiResult" class="api-test-result hidden"></div>
@@ -267,6 +299,137 @@
         <div class="spacer"></div>
         <button class="tb-btn" data-close="settingsModal">取消</button>
         <button id="btnSaveSettings" class="tb-btn accent">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Notebook & Gemini Pro Integration Hub Modal -->
+  <div id="notebookModal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div class="nb-head-left">
+          <h3>◈ Notebook & Gemini Pro 学习联动</h3>
+          <span id="nbSyncBadge" class="nb-sync-pill">尚未同步</span>
+        </div>
+        <button class="close-btn" data-close="notebookModal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-tabs">
+          <button class="modal-tab nb-tab active" data-nbtab="notebook">1. 同步到 Notebook</button>
+          <button class="modal-tab nb-tab" data-nbtab="gemini">2. Gemini Pro 实战陪练</button>
+          <button class="modal-tab nb-tab" data-nbtab="gem-setup">3. 专属私教 Gem 模板</button>
+        </div>
+
+        <!-- Tab 1: Sync to Google Notebook (NotebookLM) -->
+        <div id="nbtab-notebook" class="nbtab-pane form-stack">
+          <div class="nb-mode-grid" role="radiogroup" aria-label="Notebook 打包模式">
+            <button type="button" class="nb-mode-card active" data-nbmode="full">
+              <div class="nb-mode-title">完整精读源</div>
+              <div class="nb-mode-desc">置顶词表 + 薄弱段标记 + 全篇双语正文，适合新学一篇演讲沉淀进知识库</div>
+            </button>
+            <button type="button" class="nb-mode-card" data-nbmode="weak-spots">
+              <div class="nb-mode-title">薄弱项强化包</div>
+              <div class="nb-mode-desc">仅提取「未背熟段落」与重点词表，让 Notebook 闪卡和测验精准攻克薄弱点</div>
+            </button>
+            <button type="button" class="nb-mode-card" data-nbmode="vocab-only">
+              <div class="nb-mode-title">词汇短语精华卡</div>
+              <div class="nb-mode-desc">仅含地道短语、音标与原句例句，最适合多篇演讲合并成长期表达库</div>
+            </button>
+          </div>
+
+          <div class="nb-multi-box">
+            <label class="check-row">
+              <input id="nbIncludeMulti" type="checkbox">
+              <span>同时合并学习库中的其他课程（跨篇汇总到同一份 Notebook 来源）</span>
+            </label>
+            <div id="nbMultiListWrap" class="nb-multi-list hidden"></div>
+          </div>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>目标 Notebook 链接（留空则打开首页）</span>
+              <input id="nbTargetUrl" class="field-input" type="url" placeholder="https://notebooklm.google.com/notebook/...">
+            </label>
+            <div class="field">
+              <span>填入方式</span>
+              <label class="check-row" style="margin-top:6px">
+                <input id="nbAutoFill" type="checkbox" checked>
+                <span>打开页面后自动点「添加来源 → 复制的文字」并填入</span>
+              </label>
+            </div>
+          </div>
+
+          <label class="field">
+            <div class="nb-preview-head">
+              <span>精读知识源预览（发送前可直接微调）</span>
+              <span id="nbPreviewMeta" class="nb-meta-pill"></span>
+            </div>
+            <textarea id="nbPreviewText" class="field-textarea" rows="8"></textarea>
+          </label>
+
+          <div class="nb-action-row">
+            <button id="btnSendNotebook" class="tb-btn nb-primary" type="button">⚡ 一键发送到 Notebook</button>
+            <button id="btnDownloadNotebookMd" class="tb-btn nb-secondary" type="button">⬇ 下载 .md 文件</button>
+            <button id="btnCopyNotebookMd" class="tb-btn nb-secondary" type="button">📋 仅复制正文</button>
+          </div>
+
+          <div class="nb-studio-box">
+            <div class="nb-studio-title">Notebook Studio 快捷指令（一键复制，直接粘贴给 Audio Overview / 对话框）</div>
+            <div class="nb-studio-btns">
+              <button id="btnCopyAudioEn" class="preset-chip" type="button">🎙 英文播客精讲指令</button>
+              <button id="btnCopyAudioZh" class="preset-chip" type="button">🎙 中英双语播客指令</button>
+              <button id="btnCopyNbQuiz" class="preset-chip" type="button">🧠 针对性测验/闪卡指令</button>
+              <button id="btnCopyNbRetell" class="preset-chip" type="button">🗺 3 分钟复述提纲指令</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Gemini Pro Speaking & Writing Coach -->
+        <div id="nbtab-gemini" class="nbtab-pane form-stack hidden">
+          <div class="nb-coach-row" role="tablist">
+            <button type="button" class="nb-coach-tab active" data-coach="sentences">✍️ 造句与写作精批</button>
+            <button type="button" class="nb-coach-tab" data-coach="retell">🗣️ 演讲复述私教</button>
+            <button type="button" class="nb-coach-tab" data-coach="debate">💬 口语对话与辩论</button>
+          </div>
+
+          <label class="field">
+            <span>目标 Gemini / 专属 Gem 链接</span>
+            <input id="nbGeminiUrl" class="field-input" type="url" placeholder="https://gemini.google.com/app 或 https://gemini.google.com/gem/...">
+            <small>提示：自动填入输入框后，发送前可点 Gemini 输入框左侧「+」直接挂载你的 Notebook，效果更强。</small>
+          </label>
+
+          <label class="field">
+            <span>自动生成的陪练指令（包含本课核心表达与未背熟段节选，可直接修改）</span>
+            <textarea id="nbGeminiPromptText" class="field-textarea" rows="10"></textarea>
+          </label>
+
+          <div class="nb-action-row">
+            <button id="btnSendGemini" class="tb-btn nb-primary" type="button">✦ 一键发送到 Gemini Pro</button>
+            <button id="btnCopyGeminiPrompt" class="tb-btn nb-secondary" type="button">📋 仅复制陪练指令</button>
+          </div>
+        </div>
+
+        <!-- Tab 3: Custom Gem Template -->
+        <div id="nbtab-gem-setup" class="nbtab-pane form-stack hidden">
+          <div class="nb-guide-card">
+            <h4>30 秒打造专属「EchoNote 英语私教 Gem」</h4>
+            <ol>
+              <li>打开 Gemini Pro → 左侧 <strong>Gem 管理器 → 新建 Gem</strong>，将下方系统指令粘贴进去并保存。</li>
+              <li>在新建好的 Gem 页面点浏览器右上角 <strong>EchoNote 图标 →「📌 设为默认 Gem」</strong>（或复制链接粘贴到设置中）。</li>
+              <li>日常闭环：<strong>EchoNote 精听跟读 → 一键同步进 Notebook（播客/闪卡复习）→ 一键发给专属 Gem（造句/语音对练）</strong>。</li>
+            </ol>
+          </div>
+
+          <label class="field">
+            <span>专属英语私教 Gem 系统指令（已根据你的目标词汇难度生成）</span>
+            <textarea id="nbGemInstructionText" class="field-textarea" rows="10" readonly></textarea>
+          </label>
+
+          <div class="nb-action-row">
+            <button id="btnCopyGemInstruction" class="tb-btn nb-primary" type="button">📋 复制 Gem 系统指令</button>
+            <a href="https://gemini.google.com/gems/create" target="_blank" rel="noopener noreferrer" class="tb-btn nb-secondary" style="text-decoration:none">打开 Gemini 新建 Gem ↗</a>
+          </div>
+        </div>
       </div>
     </div>
   </div>
